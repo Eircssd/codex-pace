@@ -11,6 +11,8 @@ stage=$(mktemp -d "$(pwd)/build/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/Codex Pace.app/Contents/MacOS"
 cp Info.plist "$stage/Codex Pace.app/Contents/Info.plist"
+mkdir -p "$stage/Codex Pace.app/Contents/Resources"
+cp Assets/AppIcon.icns "$stage/Codex Pace.app/Contents/Resources/AppIcon.icns"
 flags=()
 for arch in ${ARCHES:-$(uname -m)}; do flags+=( -arch "$arch" ); done
 xcrun clang -O2 -Wall -Wextra -Wno-unused-parameter -fobjc-arc -fblocks -mmacosx-version-min=26.0 -isysroot "$sdk" "${flags[@]}" -framework Cocoa -framework ServiceManagement Sources/main.m Sources/PaceCore.m -o "$stage/Codex Pace.app/Contents/MacOS/CodexPace"

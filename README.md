@@ -1,5 +1,7 @@
 # Codex Pace
 
+<img src="Assets/AppIcon.png" width="112" alt="Codex Pace 图标：绿色额度环与蓝色时间环" />
+
 极简 Codex 额度监控，支持 macOS 与 Windows。macOS 菜单栏只显示两个数字，Windows 使用系统托盘；颜色帮助快速判断额度使用节奏，点击展开详细对比面板。
 
 ![额度使用进度示意（模拟数值）](docs/menubar.svg)
