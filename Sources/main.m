@@ -1,5 +1,4 @@
 #import <Cocoa/Cocoa.h>
-#import <AppKit/NSGlassEffectView.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import "PaceCore.h"
 #import <math.h>
@@ -31,11 +30,21 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
 @property NSDate *lastSuccess;
 @property NSString *errorText;
 @property BOOL refreshing;
+@property NSButton *refreshButton;
+@property NSButton *optionsButton;
 - (CGFloat)desiredHeight;
 @end
 @implementation PaceContent
 -(BOOL)isFlipped{return YES;}
--(CGFloat)desiredHeight { double now=NSDate.date.timeIntervalSince1970;PaceQuota *q=PaceLimiting(self.quotas,now);return q?(self.quotas.count>1?456:344):190; }
+-(NSUInteger)activeCount:(NSTimeInterval)now { NSUInteger count=0;for(PaceQuota *q in self.quotas)if(!isfinite(q.resetsAt)||q.resetsAt>now)count++;return count; }
+-(CGFloat)desiredHeight { NSUInteger count=[self activeCount:NSDate.date.timeIntervalSince1970];return count?340+92*(count-1):190; }
+-(void)layout {
+ [super layout];CGFloat w=NSWidth(self.bounds);NSUInteger count=[self activeCount:NSDate.date.timeIntervalSince1970];
+ CGFloat footerTextY=count?302+92*(count-1):NSHeight(self.bounds)-35;
+ CGFloat y=footerTextY-4;self.optionsButton.frame=NSMakeRect(w-20-22,y,22,22);
+ self.refreshButton.frame=NSMakeRect(NSMinX(self.optionsButton.frame)-5-45,y,45,22);
+}
+
 -(void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];[self setNeedsDisplay:YES];}
 -(void)drawRect:(NSRect)dirty{
  [super drawRect:dirty];double now=NSDate.date.timeIntervalSince1970;CGFloat w=self.bounds.size.width;BOOL dark=Dark(self.effectiveAppearance);NSColor *ink=NSColor.labelColor,*muted=NSColor.secondaryLabelColor,*blue=TimeColor(dark);
@@ -58,9 +67,10 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
 }
 @end
 
-@interface AppDelegate:NSObject<NSApplicationDelegate>
-@property NSStatusItem *item; @property NSPopover *popover; @property PaceContent *content; @property NSGlassEffectView *glass;
+@interface AppDelegate:NSObject<NSApplicationDelegate,NSPopoverDelegate>
+@property NSStatusItem *item; @property NSPopover *popover; @property PaceContent *content;
 @property NSButton *refreshButton; @property NSButton *optionsButton;
+@property id globalClickMonitor; @property id localEventMonitor;
 @property NSArray<PaceQuota *> *quotas; @property NSDate *lastSuccess; @property NSString *errorText; @property BOOL refreshing; @property BOOL demo; @property BOOL smoke; @property NSTimer *pollTimer; @property NSTimer *displayTimer;
 @end
 @implementation AppDelegate
@@ -68,14 +78,15 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
  self.quotas=@[]; self.item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
  self.item.autosaveName=@"CodexPace.NumericItem";NSStatusBarButton *b=self.item.button;b.target=self;b.action=@selector(toggle:);[b sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
  b.toolTip=@"Codex Pace：额度消耗 / 时间进度"; b.accessibilityLabel=@"Codex Pace 额度监控";
- self.popover=[NSPopover new]; self.popover.behavior=NSPopoverBehaviorTransient;self.popover.animates=YES;
- self.glass=[[NSGlassEffectView alloc] initWithFrame:NSMakeRect(0,0,304,344)];self.glass.cornerRadius=19;self.glass.style=NSGlassEffectViewStyleRegular;
- self.content=[[PaceContent alloc] initWithFrame:NSMakeRect(0,0,304,344)];self.content.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
- self.glass.contentView=self.content;
+ self.popover=[NSPopover new]; self.popover.behavior=NSPopoverBehaviorTransient;self.popover.animates=YES;self.popover.delegate=self;
+ // NSPopover itself renders the native Liquid Glass material on macOS 26+.
+ // A second NSGlassEffectView here caused a doubled edge, clipping and incorrect insets.
+ self.content=[[PaceContent alloc] initWithFrame:NSMakeRect(0,0,304,348)];self.content.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
  self.refreshButton=[NSButton buttonWithTitle:@"刷新" target:self action:@selector(refreshClicked:)];self.refreshButton.bezelStyle=NSBezelStyleAccessoryBarAction;self.refreshButton.font=[NSFont systemFontOfSize:11 weight:NSFontWeightMedium];self.refreshButton.controlSize=NSControlSizeSmall;
  self.optionsButton=[NSButton buttonWithTitle:@"⋯" target:self action:@selector(optionsClicked:)];self.optionsButton.bezelStyle=NSBezelStyleAccessoryBarAction;self.optionsButton.font=[NSFont systemFontOfSize:15 weight:NSFontWeightMedium];self.optionsButton.controlSize=NSControlSizeSmall;
- [self.content addSubview:self.refreshButton];[self.content addSubview:self.optionsButton];NSViewController *vc=[NSViewController new];vc.view=self.glass;self.popover.contentViewController=vc;
+ self.content.refreshButton=self.refreshButton;self.content.optionsButton=self.optionsButton;[self.content addSubview:self.refreshButton];[self.content addSubview:self.optionsButton];NSViewController *vc=[NSViewController new];vc.view=self.content;self.popover.contentViewController=vc;
  [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self selector:@selector(woke:) name:NSWorkspaceDidWakeNotification object:nil];
+ [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self selector:@selector(otherAppActivated:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
  self.pollTimer=[NSTimer scheduledTimerWithTimeInterval:300 target:self selector:@selector(poll:) userInfo:nil repeats:YES];self.pollTimer.tolerance=10;
  self.displayTimer=[NSTimer scheduledTimerWithTimeInterval:60 target:self selector:@selector(tick:) userInfo:nil repeats:YES];self.displayTimer.tolerance=5;
  if(self.demo){double now=NSDate.date.timeIntervalSince1970;self.quotas=PaceParse(@{@"rateLimits":@{@"primary":@{@"usedPercent":@62,@"windowDurationMins":@10080,@"resetsAt":@(now+604800*.57)},@"secondary":@{@"usedPercent":@23,@"windowDurationMins":@300,@"resetsAt":@(now+18000*.6)}}});self.lastSuccess=NSDate.date;[self render];[NSTimer scheduledTimerWithTimeInterval:0.8 repeats:NO block:^(NSTimer *t){[self openPopover];if(self.smoke){NSString *dest=NSProcessInfo.processInfo.environment[@"CODEX_PACE_SMOKE_SCREENSHOT"];[NSTimer scheduledTimerWithTimeInterval:0.8 repeats:NO block:^(NSTimer *t2){NSWindow *w=self.content.window;if(w.visible&&[dest hasPrefix:@"/tmp/"]){NSTask *task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:@"/usr/sbin/screencapture"];task.arguments=@[@"-x",@"-o",@"-l",[NSString stringWithFormat:@"%ld",(long)w.windowNumber],dest];[task launchAndReturnError:nil];}}];}}];}else{[self render];[self refresh];}
@@ -89,7 +100,7 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{@autoreleasepool{
   NSError *err=nil;NSString *cli=PaceFindCLI();NSDictionary *r=cli?PaceReadCLI(cli,&err):nil;NSArray<PaceQuota *> *qs=r?PaceParse(r):@[];
   NSString *error=qs.count?nil:(err.localizedDescription?: (cli?@"当前账号暂无可报告的 Codex 额度":@"未找到 Codex 或 ChatGPT CLI"));
-  dispatch_async(dispatch_get_main_queue(),^{self.refreshing=NO;self.errorText=error;if(qs.count){self.quotas=qs;self.lastSuccess=NSDate.date;}[self render];if(self.smoke){self.smoke=NO;[self openPopover];[NSTimer scheduledTimerWithTimeInterval:1.0 repeats:NO block:^(NSTimer *t){NSWindow *w=self.content.window;NSLog(@"Smoke: window=%ld, visible=%d, title=%@",(long)w.windowNumber,w.visible,self.item.button.attributedTitle.string);if(w.visible){NSString *dest=NSProcessInfo.processInfo.environment[@"CODEX_PACE_SMOKE_SCREENSHOT"];if(dest.length&&[dest hasPrefix:@"/tmp/"]){NSTask *task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:@"/usr/sbin/screencapture"];task.arguments=@[@"-x",@"-o",@"-l",[NSString stringWithFormat:@"%ld",(long)w.windowNumber],dest];[task launchAndReturnError:nil];}}}];}});
+  dispatch_async(dispatch_get_main_queue(),^{self.refreshing=NO;self.errorText=error;if(qs.count){self.quotas=qs;self.lastSuccess=NSDate.date;}[self render];if(self.smoke){self.smoke=NO;[self openPopover];[NSTimer scheduledTimerWithTimeInterval:0.45 repeats:NO block:^(NSTimer *t){NSWindow *w=self.content.window;NSLog(@"Smoke: window=%ld, visible=%d, title=%@, outsideClickMonitor=%@, localMonitor=%@",(long)w.windowNumber,w.visible,self.item.button.attributedTitle.string,self.globalClickMonitor?@"registered":@"unavailable",self.localEventMonitor?@"registered":@"unavailable");NSLog(@"Smoke: content frame %@ in window %@, footer %@ / %@",NSStringFromRect(self.content.frame),NSStringFromRect(w.frame),NSStringFromRect(self.refreshButton.frame),NSStringFromRect(self.optionsButton.frame));if(w.visible){NSString *dest=NSProcessInfo.processInfo.environment[@"CODEX_PACE_SMOKE_SCREENSHOT"];if(dest.length&&[dest hasPrefix:@"/tmp/"]){NSTask *task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:@"/usr/sbin/screencapture"];task.arguments=@[@"-x",@"-o",@"-l",[NSString stringWithFormat:@"%ld",(long)w.windowNumber],dest];[task launchAndReturnError:nil];}}}];}});
  }});
 }
 -(void)render {
@@ -103,18 +114,41 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
  }else{[title appendAttributedString:[[NSAttributedString alloc]initWithString:self.refreshing?@"…":@"—/—%" attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:NSColor.secondaryLabelColor}]];self.item.button.toolTip=self.errorText?:@"正在读取额度";self.item.button.accessibilityValue=self.item.button.toolTip;}
  self.item.button.attributedTitle=title;
  self.content.quotas=self.quotas;self.content.lastSuccess=self.lastSuccess;self.content.errorText=self.errorText;self.content.refreshing=self.refreshing;
- CGFloat h=[self.content desiredHeight];NSSize size=NSMakeSize(304,h);self.popover.contentSize=size;self.glass.frame=NSMakeRect(0,0,304,h);self.content.frame=NSMakeRect(0,0,304,h);
- self.refreshButton.frame=NSMakeRect(224,h-35,40,21);self.optionsButton.frame=NSMakeRect(268,h-35,20,21);self.refreshButton.enabled=!self.refreshing&&!self.demo;[self.content setNeedsDisplay:YES];
+ CGFloat h=[self.content desiredHeight];NSSize size=NSMakeSize(304,h);self.popover.contentSize=size; // Preserve AppKit’s content origin and the native popover insets.
+ [self.content setNeedsLayout:YES];[self.content layoutSubtreeIfNeeded];self.refreshButton.enabled=!self.refreshing&&!self.demo;[self.content setNeedsDisplay:YES];
 }
--(void)openPopover { if(!self.item.button.window)return;[self render];[self.popover showRelativeToRect:self.item.button.bounds ofView:self.item.button preferredEdge:NSRectEdgeMinY]; }
--(void)toggle:(id)sender{if(NSApp.currentEvent.type==NSEventTypeRightMouseUp){[self showMenu];return;}if(self.popover.shown){[self.popover performClose:nil];return;}[self openPopover];if(!self.lastSuccess||[NSDate.date timeIntervalSinceDate:self.lastSuccess]>60)[self refresh];}
--(NSMenu *)menu {NSMenu *m=[NSMenu new];[m addItemWithTitle:@"立即刷新" action:@selector(refreshClicked:) keyEquivalent:@""];[m addItemWithTitle:@"OpenAI 用量设置" action:@selector(usage:) keyEquivalent:@""];NSMenuItem *login=[m addItemWithTitle:@"登录时启动" action:@selector(login:) keyEquivalent:@""];login.state=SMAppService.mainAppService.status==SMAppServiceStatusEnabled?NSControlStateValueOn:NSControlStateValueOff;[m addItem:NSMenuItem.separatorItem];[m addItemWithTitle:@"退出 Codex Pace" action:@selector(quit:) keyEquivalent:@"q"];for(NSMenuItem *item in m.itemArray)item.target=self;return m;}
+-(void)closePopover { if(self.popover.shown)[self.popover performClose:nil]; }
+-(void)otherAppActivated:(NSNotification *)n {
+ NSRunningApplication *other=n.userInfo[NSWorkspaceApplicationKey];if(other&&other.processIdentifier!=NSProcessInfo.processInfo.processIdentifier)[self closePopover];
+}
+-(void)stopPopoverMonitors {
+ if(self.globalClickMonitor){[NSEvent removeMonitor:self.globalClickMonitor];self.globalClickMonitor=nil;}
+ if(self.localEventMonitor){[NSEvent removeMonitor:self.localEventMonitor];self.localEventMonitor=nil;}
+}
+-(void)popoverDidClose:(NSNotification *)notification {[self stopPopoverMonitors];}
+-(void)startPopoverMonitors {
+ [self stopPopoverMonitors];__weak typeof(self) weakSelf=self;
+ // A status-menu accessory app is not necessarily the active app. NSPopover's transient mode
+ // alone may not dismiss when another app or the desktop receives a click. Monitor only mouse
+ // button-down events globally; no global keyboard monitor or Accessibility permission needed.
+ self.globalClickMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown) handler:^(NSEvent *event){dispatch_async(dispatch_get_main_queue(),^{[weakSelf closePopover];});}];
+ self.localEventMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown|NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown) handler:^NSEvent *(NSEvent *event){
+  AppDelegate *selfRef=weakSelf;if(!selfRef||!selfRef.popover.shown)return event;
+  if(event.type==NSEventTypeKeyDown){if(event.keyCode==53){[selfRef closePopover];return nil;}return event;}
+  if(event.window!=selfRef.content.window&&event.window!=selfRef.item.button.window)[selfRef closePopover];return event;
+ }];
+}
+-(void)openPopover { if(!self.item.button.window)return;
+ // Keep the system popover material and semantic text in the same appearance, independent of wallpaper/menu-bar tint.
+ self.popover.appearance=NSApp.effectiveAppearance;self.content.appearance=NSApp.effectiveAppearance;[self render];[self.popover showRelativeToRect:self.item.button.bounds ofView:self.item.button preferredEdge:NSRectEdgeMinY];[self startPopoverMonitors]; }
+
+-(void)toggle:(id)sender{if(NSApp.currentEvent.type==NSEventTypeRightMouseUp){[self closePopover];[self showMenu];return;}if(self.popover.shown){[self.popover performClose:nil];return;}[self openPopover];if(!self.lastSuccess||[NSDate.date timeIntervalSinceDate:self.lastSuccess]>300)[self refresh];}
+-(NSMenu *)menu {NSMenu *m=[NSMenu new];[m addItemWithTitle:@"立即刷新" action:@selector(refreshClicked:) keyEquivalent:@""];NSMenuItem *login=[m addItemWithTitle:@"登录时启动" action:@selector(login:) keyEquivalent:@""];login.state=SMAppService.mainAppService.status==SMAppServiceStatusEnabled?NSControlStateValueOn:NSControlStateValueOff;[m addItem:NSMenuItem.separatorItem];[m addItemWithTitle:@"退出 Codex Pace" action:@selector(quit:) keyEquivalent:@"q"];for(NSMenuItem *item in m.itemArray)item.target=self;return m;}
 -(void)showMenu{NSMenu *m=[self menu];[m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,0) inView:self.item.button];}
 -(void)optionsClicked:(id)sender{NSMenu *m=[self menu];[m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,self.optionsButton.bounds.size.height) inView:self.optionsButton];}
--(void)usage:(id)sender{[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://chatgpt.com/settings/usage"]];}
 -(void)login:(id)sender {NSError *err=nil;SMAppService *s=SMAppService.mainAppService;BOOL ok=s.status==SMAppServiceStatusEnabled?[s unregisterAndReturnError:&err]:[s registerAndReturnError:&err];if(!ok||s.status==SMAppServiceStatusRequiresApproval){NSAlert *a=[NSAlert new];a.messageText=@"登录启动设置";a.informativeText=@"请在系统设置 → 通用 → 登录项中确认 Codex Pace。";[a addButtonWithTitle:@"知道了"];[a runModal];}}
 -(void)quit:(id)sender{[NSApp terminate:nil];}
--(void)applicationWillTerminate:(NSNotification *)n{[self.pollTimer invalidate];[self.displayTimer invalidate];[NSStatusBar.systemStatusBar removeStatusItem:self.item];[[NSWorkspace sharedWorkspace].notificationCenter removeObserver:self];}
+-(void)applicationWillTerminate:(NSNotification *)n{[self stopPopoverMonitors];[self.pollTimer invalidate];[self.displayTimer invalidate];[NSStatusBar.systemStatusBar removeStatusItem:self.item];[[NSWorkspace sharedWorkspace].notificationCenter removeObserver:self];}
 @end
 
 int main(int argc,const char *argv[]){@autoreleasepool{
