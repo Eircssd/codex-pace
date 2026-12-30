@@ -20,6 +20,10 @@
 - 支持 Pro / Plus 等账号的真实返回额度；Plus 的单窗口、5 小时+每周双窗口通过模拟数据测试，实际额度和可用性以账号服务端返回为准。只有 API key 或没有订阅额度的账号可能不显示额度。
 - 从源码编译需要 macOS 26+ SDK 的 Xcode 或 Command Line Tools；无需第三方依赖。
 
+### 下载与安装
+
+[GitHub Releases（通用 ZIP + SHA-256 校验）](https://github.com/Eircssd/codex-pace/releases/latest)。如果希望最可靠地安装，推荐下面的本机源码构建方式。
+
 ### 从源码安装（推荐）
 
 ```sh
@@ -29,7 +33,7 @@ cd codex-pace
 ./scripts/install.sh
 ```
 
-安装到 `~/Applications/Codex Pace.app`，并自动打开。无需管理员权限，不修改 Codex 配置。登录时启动需由用户在菜单中开启。
+安装到 `~/Applications/Codex Pace.app`，并自动打开。无需管理员权限，不修改 Codex 配置。登录时启动需由用户在菜单中开启。若菜单栏拥挤导致系统自动隐藏它，可尝试按住 Command 拖动菜单栏项目重新排序，或隐藏其他不常用项目。
 
 实时检查（不启动 UI）：
 
