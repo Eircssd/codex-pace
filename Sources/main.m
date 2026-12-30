@@ -12,6 +12,22 @@ static NSColor *StatusColor(NSString *status,BOOL dark){
     return NSColor.secondaryLabelColor;
 }
 static NSColor *TimeColor(BOOL dark){return dark?RGB(.38,.75,1,1):RGB(.04,.37,.84,1);}
+// AppKit composites status-item images into each display's menu bar, including
+// the system inactive-display dimming. An attributedTitle instead stayed fully
+// opaque on the inactive display. Preserve the two independent text colors in
+// a contextual, resolution-independent image rather than overriding opacity.
+static NSImage *StatusTitleImage(NSAttributedString *title, NSAppearance *appearance){
+ NSAttributedString *snapshot=[title copy];
+ NSSize textSize=snapshot.size;
+ NSSize size=NSMakeSize(ceil(textSize.width),ceil(textSize.height));
+ NSImage *image=[NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect){
+  [appearance performAsCurrentDrawingAppearance:^{[snapshot drawAtPoint:NSMakePoint(0,(NSHeight(rect)-textSize.height)/2)];}];
+  return YES;
+ }];
+ image.template=NO; // Do not collapse the green/orange/red quota tint into the time text color.
+ return image;
+}
+
 static void RoundRect(NSRect r,CGFloat radius,NSColor *color){[color setFill];[[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];}
 // Renamed wrapper to avoid Carbon's Rect typedef.
 static void L(CGFloat x,CGFloat y,CGFloat xx,CGFloat yy,NSColor *color){NSBezierPath *p=[NSBezierPath bezierPath];[p moveToPoint:NSMakePoint(x,y)];[p lineToPoint:NSMakePoint(xx,yy)];p.lineWidth=1;[color setStroke];[p stroke];}
@@ -68,7 +84,7 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
 @end
 
 @interface AppDelegate:NSObject<NSApplicationDelegate,NSPopoverDelegate>
-@property NSStatusItem *item; @property NSPopover *popover; @property PaceContent *content;
+@property NSStatusItem *item; @property NSString *statusTitleText; @property NSPopover *popover; @property PaceContent *content;
 @property NSButton *refreshButton; @property NSButton *optionsButton;
 @property id globalClickMonitor; @property id localEventMonitor;
 @property NSArray<PaceQuota *> *quotas; @property NSDate *lastSuccess; @property NSString *errorText; @property BOOL refreshing; @property BOOL demo; @property BOOL smoke; @property NSTimer *pollTimer; @property NSTimer *displayTimer;
@@ -77,7 +93,7 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
 -(void)applicationDidFinishLaunching:(NSNotification *)n {
  self.quotas=@[]; self.item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
  self.item.autosaveName=@"CodexPace.NumericItem";NSStatusBarButton *b=self.item.button;b.target=self;b.action=@selector(toggle:);[b sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
- b.toolTip=@"Codex Pace：额度消耗 / 时间进度"; b.accessibilityLabel=@"Codex Pace 额度监控";
+ b.imagePosition=NSImageOnly;b.imageScaling=NSImageScaleNone; b.toolTip=@"Codex Pace：额度消耗 / 时间进度"; b.accessibilityLabel=@"Codex Pace 额度监控";
  self.popover=[NSPopover new]; self.popover.behavior=NSPopoverBehaviorTransient;self.popover.animates=YES;self.popover.delegate=self;
  // NSPopover itself renders the native Liquid Glass material on macOS 26+.
  // A second NSGlassEffectView here caused a doubled edge, clipping and incorrect insets.
@@ -100,7 +116,7 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{@autoreleasepool{
   NSError *err=nil;NSString *cli=PaceFindCLI();NSDictionary *r=cli?PaceReadCLI(cli,&err):nil;NSArray<PaceQuota *> *qs=r?PaceParse(r):@[];
   NSString *error=qs.count?nil:(err.localizedDescription?: (cli?@"当前账号暂无可报告的 Codex 额度":@"未找到 Codex 或 ChatGPT CLI"));
-  dispatch_async(dispatch_get_main_queue(),^{self.refreshing=NO;self.errorText=error;if(qs.count){self.quotas=qs;self.lastSuccess=NSDate.date;}[self render];if(self.smoke){self.smoke=NO;[self openPopover];[NSTimer scheduledTimerWithTimeInterval:0.45 repeats:NO block:^(NSTimer *t){NSWindow *w=self.content.window;NSLog(@"Smoke: window=%ld, visible=%d, title=%@, outsideClickMonitor=%@, localMonitor=%@",(long)w.windowNumber,w.visible,self.item.button.attributedTitle.string,self.globalClickMonitor?@"registered":@"unavailable",self.localEventMonitor?@"registered":@"unavailable");NSLog(@"Smoke: content frame %@ in window %@, footer %@ / %@",NSStringFromRect(self.content.frame),NSStringFromRect(w.frame),NSStringFromRect(self.refreshButton.frame),NSStringFromRect(self.optionsButton.frame));if(w.visible){NSString *dest=NSProcessInfo.processInfo.environment[@"CODEX_PACE_SMOKE_SCREENSHOT"];if(dest.length&&[dest hasPrefix:@"/tmp/"]){NSTask *task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:@"/usr/sbin/screencapture"];task.arguments=@[@"-x",@"-o",@"-l",[NSString stringWithFormat:@"%ld",(long)w.windowNumber],dest];[task launchAndReturnError:nil];}}}];}});
+  dispatch_async(dispatch_get_main_queue(),^{self.refreshing=NO;self.errorText=error;if(qs.count){self.quotas=qs;self.lastSuccess=NSDate.date;}[self render];if(self.smoke){self.smoke=NO;[self openPopover];[NSTimer scheduledTimerWithTimeInterval:0.45 repeats:NO block:^(NSTimer *t){NSWindow *w=self.content.window;NSLog(@"Smoke: window=%ld, visible=%d, title=%@, outsideClickMonitor=%@, localMonitor=%@",(long)w.windowNumber,w.visible,self.statusTitleText,self.globalClickMonitor?@"registered":@"unavailable",self.localEventMonitor?@"registered":@"unavailable");NSLog(@"Smoke: content frame %@ in window %@, footer %@ / %@",NSStringFromRect(self.content.frame),NSStringFromRect(w.frame),NSStringFromRect(self.refreshButton.frame),NSStringFromRect(self.optionsButton.frame));if(w.visible){NSString *dest=NSProcessInfo.processInfo.environment[@"CODEX_PACE_SMOKE_SCREENSHOT"];if(dest.length&&[dest hasPrefix:@"/tmp/"]){NSTask *task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:@"/usr/sbin/screencapture"];task.arguments=@[@"-x",@"-o",@"-l",[NSString stringWithFormat:@"%ld",(long)w.windowNumber],dest];[task launchAndReturnError:nil];}}}];}});
  }});
 }
 -(void)render {
@@ -112,7 +128,7 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
   self.item.button.toolTip=[NSString stringWithFormat:@"%@\n已用 %.0f%% · 时间 %@%%\n%@\n重置 %@%@",q.name,q.used,Pct(e,NO),DeltaText(q,now),ResetDate(q.resetsAt),self.errorText?@"\n刷新失败，显示上次数据":@""];
   self.item.button.accessibilityValue=self.item.button.toolTip;
  }else{[title appendAttributedString:[[NSAttributedString alloc]initWithString:self.refreshing?@"…":@"—/—%" attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:NSColor.secondaryLabelColor}]];self.item.button.toolTip=self.errorText?:@"正在读取额度";self.item.button.accessibilityValue=self.item.button.toolTip;}
- self.item.button.attributedTitle=title;
+ self.statusTitleText=title.string; self.item.button.image=StatusTitleImage(title,self.item.button.effectiveAppearance);
  self.content.quotas=self.quotas;self.content.lastSuccess=self.lastSuccess;self.content.errorText=self.errorText;self.content.refreshing=self.refreshing;
  CGFloat h=[self.content desiredHeight];NSSize size=NSMakeSize(304,h);self.popover.contentSize=size; // Preserve AppKit’s content origin and the native popover insets.
  [self.content setNeedsLayout:YES];[self.content layoutSubtreeIfNeeded];self.refreshButton.enabled=!self.refreshing&&!self.demo;[self.content setNeedsDisplay:YES];
@@ -120,6 +136,7 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
 -(void)closePopover { if(self.popover.shown)[self.popover performClose:nil]; }
 -(void)otherAppActivated:(NSNotification *)n {
  NSRunningApplication *other=n.userInfo[NSWorkspaceApplicationKey];if(other&&other.processIdentifier!=NSProcessInfo.processInfo.processIdentifier)[self closePopover];
+ [self render];
 }
 -(void)stopPopoverMonitors {
  if(self.globalClickMonitor){[NSEvent removeMonitor:self.globalClickMonitor];self.globalClickMonitor=nil;}
