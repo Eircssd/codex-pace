@@ -1,33 +1,20 @@
 #import <Cocoa/Cocoa.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import "PaceCore.h"
+#import "PaceMenuBar.h"
 #import <math.h>
 
 static NSColor *RGB(CGFloat r,CGFloat g,CGFloat b,CGFloat a){return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];}
 static BOOL Dark(NSAppearance *appearance){return [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];}
 static NSColor *StatusColor(NSString *status,BOOL dark){
-    if([status isEqual:@"green"])return dark?RGB(.35,.91,.60,1):RGB(.04,.48,.22,1);
-    if([status isEqual:@"orange"])return dark?RGB(1,.70,.34,1):RGB(.77,.35,.01,1);
-    if([status isEqual:@"red"])return dark?RGB(1,.42,.46,1):RGB(.79,.12,.19,1);
+    // Muted jewel/metal tones, separately balanced for light and dark glass.
+    if([status isEqual:@"green"])return dark?RGB(.56,.77,.69,1):RGB(.21,.43,.35,1);
+    if([status isEqual:@"orange"])return dark?RGB(.83,.70,.52,1):RGB(.54,.37,.22,1);
+    if([status isEqual:@"red"])return dark?RGB(.89,.64,.67,1):RGB(.63,.28,.33,1);
     return NSColor.secondaryLabelColor;
 }
-static NSColor *TimeColor(BOOL dark){return dark?RGB(.38,.75,1,1):RGB(.04,.37,.84,1);}
-// AppKit composites status-item images into each display's menu bar, including
-// the system inactive-display dimming. An attributedTitle instead stayed fully
-// opaque on the inactive display. Preserve the two independent text colors in
-// a contextual, resolution-independent image rather than overriding opacity.
-static NSImage *StatusTitleImage(NSAttributedString *title, NSAppearance *appearance){
- NSAttributedString *snapshot=[title copy];
- NSSize textSize=snapshot.size;
- NSSize size=NSMakeSize(ceil(textSize.width),ceil(textSize.height));
- NSImage *image=[NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect rect){
-  [appearance performAsCurrentDrawingAppearance:^{[snapshot drawAtPoint:NSMakePoint(0,(NSHeight(rect)-textSize.height)/2)];}];
-  return YES;
- }];
- image.template=NO; // Do not collapse the green/orange/red quota tint into the time text color.
- return image;
-}
-
+static NSColor *QuotaColor(BOOL dark){return dark?RGB(.66,.68,.71,1):RGB(.30,.32,.35,1);}
+static NSColor *TimeColor(BOOL dark){return dark?RGB(.90,.91,.93,1):RGB(.55,.57,.60,1);}
 static void RoundRect(NSRect r,CGFloat radius,NSColor *color){[color setFill];[[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];}
 // Renamed wrapper to avoid Carbon's Rect typedef.
 static void L(CGFloat x,CGFloat y,CGFloat xx,CGFloat yy,NSColor *color){NSBezierPath *p=[NSBezierPath bezierPath];[p moveToPoint:NSMakePoint(x,y)];[p lineToPoint:NSMakePoint(xx,yy)];p.lineWidth=1;[color setStroke];[p stroke];}
@@ -36,10 +23,10 @@ static NSString *Pct(double e,BOOL compact){if(!isfinite(e))return @"—"; NSStr
 static NSString *ResetDate(NSTimeInterval date){if(!isfinite(date)||date<=0)return @"—";NSDateFormatter *df=[NSDateFormatter new];df.dateFormat=@"M月d日 HH:mm";return [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:date]];}
 static NSString *ShortDate(NSDate *d){if(!d)return @"—";NSDateFormatter *df=[NSDateFormatter new];df.dateFormat=@"HH:mm";return [df stringFromDate:d];}
 static NSString *DeltaText(PaceQuota *q,double now){double e=[q elapsed:now];if(!isfinite(e))return @"时间进度不可用";double delta=q.used-e;if(fabs(delta)<.05)return @"进度同步";return [NSString stringWithFormat:@"%@ %@ 个百分点",delta>=0?@"超前":@"余量",Pct(fabs(delta),NO)];}
-static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor *quotaColor,BOOL dark){
- double e=[q elapsed:now];RoundRect(NSMakeRect(x,y,w,10),5,dark?RGB(1,1,1,.20):RGB(.13,.16,.23,.15)); CGFloat fw=w*fmax(0,fmin(q.used,100))/100;
- if(fw>0)RoundRect(NSMakeRect(x,y,fw,10),fmin(5,fw/2),quotaColor);
- if(isfinite(e)){CGFloat pos=MAX(x+1.25,MIN(x+w-1.25,x+w*e/100));RoundRect(NSMakeRect(pos-1.25,y-4,2.5,18),1.25,TimeColor(dark));}
+static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,BOOL dark){
+ double e=[q elapsed:now];RoundRect(NSMakeRect(x,y,w,10),5,dark?RGB(1,1,1,.20):RGB(.15,.16,.18,.15)); CGFloat fw=w*fmax(0,fmin(q.used,100))/100;
+ if(fw>0)RoundRect(NSMakeRect(x,y,fw,10),fmin(5,fw/2),QuotaColor(dark));
+ if(isfinite(e)){CGFloat pos=MAX(x+1.25,MIN(x+w-1.25,x+w*e/100));RoundRect(NSMakeRect(pos-2.0,y-4.75,4.0,19.5),2.0,dark?RGB(.12,.13,.14,.95):RGB(.98,.98,.99,.95));RoundRect(NSMakeRect(pos-1.25,y-4,2.5,18),1.25,TimeColor(dark));}
 }
 @interface PaceContent:NSView
 @property NSArray<PaceQuota *> *quotas;
@@ -63,21 +50,21 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
 
 -(void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];[self setNeedsDisplay:YES];}
 -(void)drawRect:(NSRect)dirty{
- [super drawRect:dirty];double now=NSDate.date.timeIntervalSince1970;CGFloat w=self.bounds.size.width;BOOL dark=Dark(self.effectiveAppearance);NSColor *ink=NSColor.labelColor,*muted=NSColor.secondaryLabelColor,*blue=TimeColor(dark);
+ [super drawRect:dirty];double now=NSDate.date.timeIntervalSince1970;CGFloat w=self.bounds.size.width;BOOL dark=Dark(self.effectiveAppearance);NSColor *ink=NSColor.labelColor,*muted=NSColor.secondaryLabelColor;
  PaceQuota *q=PaceLimiting(self.quotas,now);
  Text(@"Codex Pace",20,17,17,NSFontWeightSemibold,ink,NO); Text(q?q.name:@"额度监控",w-20,22,11,NSFontWeightMedium,muted,YES);
  L(20,47,w-20,47,[muted colorWithAlphaComponent:.20]);
  if(!q){Text(self.refreshing?@"正在获取额度…":@"暂时无法获取额度",20,66,15,NSFontWeightSemibold,ink,NO);Text(self.errorText?:@"请确认 Codex 已安装并登录",20,97,11,NSFontWeightRegular,muted,NO);Text(@"不会将未知额度显示为 0%",20,120,11,NSFontWeightRegular,muted,NO);return;}
  NSString *status=self.errorText?@"unknown":PaceStatus(q,now);NSColor *tint=StatusColor(status,dark);NSString *used=[NSString stringWithFormat:@"%.0f%%",q.used];NSSize z=Text(used,20,60,40,NSFontWeightSemibold,ink,NO);Text(@"已用",20+z.width+7,80,11,NSFontWeightMedium,muted,NO);Text([NSString stringWithFormat:@"剩余 %.0f%%",MAX(0,100-q.used)],w-20,81,12,NSFontWeightMedium,muted,YES);
  double e=[q elapsed:now];NSString *ts=isfinite(e)?[NSString stringWithFormat:@"时间 %@%%",Pct(e,NO)]:@"时间 —";
- RoundRect(NSMakeRect(20,125,9,7),3,tint);Text([NSString stringWithFormat:@"额度 %.0f%%",q.used],35,120,12,NSFontWeightSemibold,tint,NO);
- Text(ts,w-20,120,12,NSFontWeightSemibold,blue,YES);Meter(20,146,w-40,q,now,tint,dark);
- RoundRect(NSMakeRect(20,175,w-40,29),10,[tint colorWithAlphaComponent:.12]);Text(DeltaText(q,now),31,182,12,NSFontWeightMedium,tint,NO);
+ RoundRect(NSMakeRect(20,125,9,7),3,QuotaColor(dark));Text([NSString stringWithFormat:@"额度 %.0f%%",q.used],35,120,12,NSFontWeightSemibold,ink,NO);
+ Text(ts,w-20,120,12,NSFontWeightSemibold,muted,YES);Meter(20,146,w-40,q,now,dark);
+ RoundRect(NSMakeRect(20,175,w-40,29),10,[tint colorWithAlphaComponent:dark?.12:.075]);Text(DeltaText(q,now),31,182,12,NSFontWeightMedium,tint,NO);
  L(20,219,w-20,219,[muted colorWithAlphaComponent:.20]);
  Text(@"距离重置",20,231,11,NSFontWeightMedium,muted,NO);Text(PaceTimeText([q remainingSeconds:now]),20,248,14,NSFontWeightSemibold,ink,NO);Text(ResetDate(q.resetsAt),20,271,10,NSFontWeightRegular,muted,NO);
  if(q.duration>=24*3600){double remain=[q remainingSeconds:now];Text(@"日均可用",w-20,231,11,NSFontWeightMedium,muted,YES);Text(isfinite(remain)&&remain>0?[NSString stringWithFormat:@"%.1f%%",MAX(0,100-q.used)*86400/MAX(remain,86400)]:@"—",w-20,248,14,NSFontWeightSemibold,ink,YES);Text(@"占本周期总额度",w-20,271,10,NSFontWeightRegular,muted,YES);}else{Text(@"剩余比例",w-20,231,11,NSFontWeightMedium,muted,YES);Text([NSString stringWithFormat:@"%.0f%%",MAX(0,100-q.used)],w-20,248,14,NSFontWeightSemibold,ink,YES);}
  CGFloat bottom=289;
- for(PaceQuota *other in self.quotas){if(other==q)continue;double oe=[other elapsed:now];if(isfinite(other.resetsAt)&&other.resetsAt<=now)continue;NSColor *ot=StatusColor(self.errorText?@"unknown":PaceStatus(other,now),dark);L(20,bottom+1,w-20,bottom+1,[muted colorWithAlphaComponent:.2]);Text(other.name,20,bottom+14,12,NSFontWeightSemibold,ink,NO);Text([NSString stringWithFormat:@"%.0f/%@%%",other.used,Pct(oe,YES)],w-20,bottom+14,12,NSFontWeightSemibold,ot,YES);Meter(20,bottom+39,w-40,other,now,ot,dark);Text([NSString stringWithFormat:@"重置 %@ · %@",ResetDate(other.resetsAt),PaceTimeText([other remainingSeconds:now])],20,bottom+63,10,NSFontWeightRegular,muted,NO);bottom+=92;}
+ for(PaceQuota *other in self.quotas){if(other==q)continue;double oe=[other elapsed:now];if(isfinite(other.resetsAt)&&other.resetsAt<=now)continue;NSColor *ot=StatusColor(self.errorText?@"unknown":PaceStatus(other,now),dark);L(20,bottom+1,w-20,bottom+1,[muted colorWithAlphaComponent:.2]);Text(other.name,20,bottom+14,12,NSFontWeightSemibold,ink,NO);Text([NSString stringWithFormat:@"%.0f/%@%%",other.used,Pct(oe,YES)],w-20,bottom+14,12,NSFontWeightSemibold,ot,YES);Meter(20,bottom+39,w-40,other,now,dark);Text([NSString stringWithFormat:@"重置 %@ · %@",ResetDate(other.resetsAt),PaceTimeText([other remainingSeconds:now])],20,bottom+63,10,NSFontWeightRegular,muted,NO);bottom+=92;}
  L(20,bottom+2,w-20,bottom+2,[muted colorWithAlphaComponent:.20]);
  NSString *stamp=self.errorText?@"刷新失败 · 显示上次数据":self.refreshing?@"正在刷新…":[NSString stringWithFormat:@"%@ 更新 · 5分钟刷新",ShortDate(self.lastSuccess)];Text(stamp,20,bottom+13,10,NSFontWeightRegular,self.errorText?StatusColor(@"orange",dark):muted,NO);
 }
@@ -120,15 +107,14 @@ static void Meter(CGFloat x,CGFloat y,CGFloat w,PaceQuota *q,double now,NSColor 
  }});
 }
 -(void)render {
- double now=NSDate.date.timeIntervalSince1970;PaceQuota *q=PaceLimiting(self.quotas,now);BOOL dark=Dark(self.item.button.effectiveAppearance);NSFont *font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightSemibold];
- NSMutableAttributedString *title=[NSMutableAttributedString new];
- if(q){double e=[q elapsed:now];NSString *used=[NSString stringWithFormat:@"%.0f",q.used];NSString *time=[NSString stringWithFormat:@"/%@%%",Pct(e,YES)];if(self.errorText)used=[@"~" stringByAppendingString:used];
-  [title appendAttributedString:[[NSAttributedString alloc]initWithString:used attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:self.errorText?NSColor.secondaryLabelColor:StatusColor(PaceStatus(q,now),dark)}]];
-  [title appendAttributedString:[[NSAttributedString alloc]initWithString:time attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:NSColor.labelColor}]];
+ double now=NSDate.date.timeIntervalSince1970;PaceQuota *q=PaceLimiting(self.quotas,now);
+ NSString *title=nil,*status=@"unknown";
+ if(q){double e=[q elapsed:now];NSString *used=[NSString stringWithFormat:@"%.0f",q.used];if(self.errorText)used=[@"~" stringByAppendingString:used];
+  title=[NSString stringWithFormat:@"%@/%@%%",used,Pct(e,YES)];status=self.errorText?@"unknown":PaceStatus(q,now);
   self.item.button.toolTip=[NSString stringWithFormat:@"%@\n已用 %.0f%% · 时间 %@%%\n%@\n重置 %@%@",q.name,q.used,Pct(e,NO),DeltaText(q,now),ResetDate(q.resetsAt),self.errorText?@"\n刷新失败，显示上次数据":@""];
   self.item.button.accessibilityValue=self.item.button.toolTip;
- }else{[title appendAttributedString:[[NSAttributedString alloc]initWithString:self.refreshing?@"…":@"—/—%" attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:NSColor.secondaryLabelColor}]];self.item.button.toolTip=self.errorText?:@"正在读取额度";self.item.button.accessibilityValue=self.item.button.toolTip;}
- self.statusTitleText=title.string; self.item.button.image=StatusTitleImage(title,self.item.button.effectiveAppearance);
+ }else{title=self.refreshing?@"…":@"—/—%";self.item.button.toolTip=self.errorText?:@"正在读取额度";self.item.button.accessibilityValue=self.item.button.toolTip;}
+ self.statusTitleText=title;self.item.button.image=PaceMenuBarImage(title,status);
  self.content.quotas=self.quotas;self.content.lastSuccess=self.lastSuccess;self.content.errorText=self.errorText;self.content.refreshing=self.refreshing;
  CGFloat h=[self.content desiredHeight];NSSize size=NSMakeSize(304,h);self.popover.contentSize=size; // Preserve AppKit’s content origin and the native popover insets.
  [self.content setNeedsLayout:YES];[self.content layoutSubtreeIfNeeded];self.refreshButton.enabled=!self.refreshing&&!self.demo;[self.content setNeedsDisplay:YES];

@@ -15,7 +15,7 @@ mkdir -p "$stage/Codex Pace.app/Contents/Resources"
 cp Assets/AppIcon.icns "$stage/Codex Pace.app/Contents/Resources/AppIcon.icns"
 flags=()
 for arch in ${ARCHES:-$(uname -m)}; do flags+=( -arch "$arch" ); done
-xcrun clang -O2 -Wall -Wextra -Wno-unused-parameter -fobjc-arc -fblocks -mmacosx-version-min=26.0 -isysroot "$sdk" "${flags[@]}" -framework Cocoa -framework ServiceManagement Sources/main.m Sources/PaceCore.m -o "$stage/Codex Pace.app/Contents/MacOS/CodexPace"
+xcrun clang -O2 -Wall -Wextra -Wno-unused-parameter -fobjc-arc -fblocks -mmacosx-version-min=26.0 -isysroot "$sdk" "${flags[@]}" -framework Cocoa -framework ServiceManagement Sources/main.m Sources/PaceCore.m Sources/PaceMenuBar.m -o "$stage/Codex Pace.app/Contents/MacOS/CodexPace"
 /usr/bin/codesign --force --sign - "$stage/Codex Pace.app"
 /usr/bin/codesign --verify --deep --strict "$stage/Codex Pace.app"
 if [[ -e "$app" ]]; then rm -rf "$app"; fi

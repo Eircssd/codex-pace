@@ -8,6 +8,8 @@ Windows 的原生 WinForms 系统托盘工具，建议受支持版本的 Windows
 - Plus 等账户实际返回的主要/次要窗口分别展示；菜单栏兼容一个窗口、多个窗口、未知或已过期额度。
 - 自包含 Windows x64 发布包附带 .NET 10.0.16 运行时，无需另装 .NET。双击发布目录中的 `CodexPace.exe`，运行后从 Windows 系统托盘（可能在折叠图标内）访问。未经代码签名的构建可能触发 SmartScreen，请优先按源码自行构建，并核对来源。
 
+[下载 Windows v0.1.3（自包含 x64 ZIP）](https://github.com/Eircssd/codex-pace/releases/tag/v0.1.3)。macOS v0.1.4 仅更新 Mac 界面，Windows 版本未变。
+
 ## 从源码构建
 在 Windows 上使用官方 .NET 10 LTS SDK：
 ```powershell
